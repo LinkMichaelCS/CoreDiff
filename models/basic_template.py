@@ -1,6 +1,8 @@
 # This part builds heavily on https://github.com/Hzzone/DU-GAN.
 import torch
 import os.path as osp
+import os
+import json
 import tqdm
 import argparse
 import torch.distributed as dist
@@ -72,6 +74,10 @@ class TrainTask(object):
         parser.add_argument('--image_size', type=int, default=512)
         parser.add_argument('--dose', type=int, default=5,
                             help='dose% data use for training and testing')
+        parser.add_argument('--patient_list_file', type=str, default='',
+                    help='optional JSON file containing explicit patient IDs for comparison')
+        parser.add_argument('--patient_list_key', type=str, default='comparison_30',
+                    help='key inside patient_list_file to select patient cohort')
 
         return parser
 
@@ -85,6 +91,32 @@ class TrainTask(object):
 
     def set_loader(self):
         opt = self.opt
+        patient_ids_override = None
+
+        if opt.patient_list_file:
+            if not os.path.exists(opt.patient_list_file):
+                raise FileNotFoundError('patient_list_file not found: {}'.format(opt.patient_list_file))
+
+            with open(opt.patient_list_file, 'r') as f:
+                payload = json.load(f)
+
+            if opt.patient_list_key not in payload:
+                raise KeyError('patient_list_key {} not found in {}'.format(
+                    opt.patient_list_key, opt.patient_list_file))
+
+            cohort = payload[opt.patient_list_key]
+            if isinstance(cohort, dict):
+                if 'patients' in cohort:
+                    patient_ids_override = list(cohort['patients'])
+                else:
+                    patient_ids_override = list(cohort.get('chest', [])) + list(cohort.get('liver', []))
+            elif isinstance(cohort, list):
+                patient_ids_override = list(cohort)
+            else:
+                raise ValueError('Invalid cohort format for key {}'.format(opt.patient_list_key))
+
+            print('Loaded {} patient IDs from {} [{}]'.format(
+                len(patient_ids_override), opt.patient_list_file, opt.patient_list_key))
 
         if opt.mode == 'train':
             train_dataset = dataset_dict['train'](
@@ -92,6 +124,7 @@ class TrainTask(object):
                 test_id=opt.test_id,
                 dose=opt.dose,
                 context=opt.context,
+                patient_ids_override=patient_ids_override,
             )
             train_sampler = RandomSampler(dataset=train_dataset, batch_size=opt.batch_size,
                                           num_iter=opt.max_iter,
@@ -112,7 +145,8 @@ class TrainTask(object):
             dataset=opt.test_dataset,
             test_id=opt.test_id,
             dose=opt.dose,
-            context=opt.context
+            context=opt.context,
+            patient_ids_override=patient_ids_override,
         )
         test_loader = torch.utils.data.DataLoader(
             dataset=test_dataset,
