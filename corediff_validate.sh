@@ -19,34 +19,7 @@ export NCCL_IB_DISABLE=1
 
 cd /home/ad.msoe.edu/linkm/UGR/paper_implementations/CoreDiff
 
-# Force-clean NUL bytes from Python sources in case of transient file corruption.
-find . -name "*.py" -type f -exec sed -i 's/\x0//g' {} +
-
-# Preflight in the active corediff environment.
-export PYTHONDONTWRITEBYTECODE=1
-find . -type d -name "__pycache__" -prune -exec rm -rf {} +
-python - <<'PY'
-from pathlib import Path
-bad = []
-for p in Path('.').rglob('*.py'):
-    b = p.read_bytes()
-    if b'\x00' in b:
-        bad.append(str(p))
-if bad:
-    print('ERROR: null bytes found in source files:')
-    for p in bad:
-        print(' -', p)
-    raise SystemExit(1)
-print('Preflight OK: no null-byte corruption detected.')
-PY
-python -m py_compile main.py models/__init__.py models/basic_template.py utils/dataset.py
-python - <<'PY'
-import importlib
-importlib.import_module('models.basic_template')
-print('Preflight OK: models.basic_template import succeeded.')
-PY
-
-python -B main.py \
+python main.py \
     --model_name corediff \
     --run_name mayo2020_custom \
     --batch_size 4 \
